@@ -431,8 +431,11 @@ export default class ThirdPartySyncPlugin extends Plugin {
     const t = (x: TransItemType, vars?: Record<string, string>) => {
       return this.i18n.t(x, vars);
     };
+    // Android/iOS requestUrl bridges binary bodies through base64 in native
+    // code; running several transfers concurrently can exhaust the ~256MB
+    // native heap and hard-crash the app (unreachable from JS catch).
     const effectiveConcurrency =
-      client.serviceType === "webdav"
+      client.serviceType === "webdav" || Platform.isMobileApp
         ? 1
         : this.settings.concurrency;
     return doActualSyncV3(

@@ -1,4 +1,5 @@
 import {
+  Platform,
   TAbstractFile,
   TFile,
   TFolder,
@@ -26,6 +27,7 @@ import {
   getSyncMetaMappingByRemoteKeyAndVault,
   upsertSyncMetaMappingDataByVault,
   savePrevSyncRecordsByVault,
+  upsertPrevSyncRecordsByVault,
 } from "./localdb";
 import {
   isHiddenPath,
@@ -1095,6 +1097,62 @@ const assignOperationToFolderInplaceV3 = async (
   return r;
 };
 
+const PREV_SYNC_DECISIONS = new Set<DecisionType>([
+  "skipUploading",
+  "uploadLocalToRemote",
+  "downloadRemoteToLocal",
+  "createFolder",
+  "skipFolder",
+]);
+
+const buildPrevSyncRecordFromPlan = (
+  key: string,
+  state: FileOrFolderMixedState,
+  vaultRandomID: string,
+  syncDirection: SyncDirectionType
+): PrevSyncRecord | undefined => {
+  if (state.decision === undefined || !PREV_SYNC_DECISIONS.has(state.decision)) {
+    return undefined;
+  }
+  // Do NOT record one-sided skipped items:
+  // - push modes, remote-only skips: never part of the local vault;
+  //   recording them would phantom-mark them as "locally deleted" in a
+  //   later sync, causing the remote backup to be deleted unexpectedly.
+  // - pull modes, local-only skips: never part of the remote vault;
+  //   recording them would phantom-mark them as "remotely deleted" in a
+  //   later sync, causing locally-created content to be deleted.
+  // In pull-and-delete mode the remote-only record MUST be kept: it
+  // encodes an intentional local deletion whose remote copy is preserved.
+  const isPushMode =
+    syncDirection === "incremental_push_only" ||
+    syncDirection === "incremental_push_and_delete_only";
+  const isPullMode =
+    syncDirection === "incremental_pull_only" ||
+    syncDirection === "incremental_pull_and_delete_only";
+  if (
+    (state.decision === "skipUploading" || state.decision === "skipFolder") &&
+    ((isPushMode && !state.existLocal && state.existRemote) ||
+      (isPullMode && state.existLocal && !state.existRemote))
+  ) {
+    return undefined;
+  }
+  // Only save files/folders that exist after sync. For downloads the
+  // post-sync local mtime equals the remote mtime; recording the
+  // pre-download local mtime would false-positive the three-way
+  // conflict detection (both-modified) in later syncs.
+  const mtime =
+    state.decision === "downloadRemoteToLocal"
+      ? (state.mtimeRemote ?? state.mtimeLocal ?? Date.now())
+      : (state.mtimeLocal ?? state.mtimeRemote ?? Date.now());
+  return {
+    key,
+    mtime,
+    size: state.sizeLocal ?? state.sizeRemote ?? 0,
+    keyType: key.endsWith("/") ? "folder" : "file",
+    vaultRandomID,
+  };
+};
+
 export const doActualSyncV3 = async (
   client: RemoteClient,
   db: InternalDBs,
@@ -1155,6 +1213,32 @@ export const doActualSyncV3 = async (
 
   const potentialErrors: Error[] = [];
 
+  // Persist completed items in batches so a mobile crash mid-sync leaves a
+  // usable prevSync baseline; the final save below still reconciles all keys.
+  const CHECKPOINT_BATCH_SIZE = 20;
+  const completedKeys = new Set<string>();
+  const flushCheckpoint = async (): Promise<void> => {
+    const keys = [...completedKeys];
+    for (const key of keys) {
+      completedKeys.delete(key);
+    }
+    const records: PrevSyncRecord[] = [];
+    for (const key of keys) {
+      const record = buildPrevSyncRecordFromPlan(
+        key,
+        syncPlan.mixedStates[key],
+        vaultRandomID,
+        syncDirection
+      );
+      if (record !== undefined) {
+        records.push(record);
+      }
+    }
+    if (records.length > 0) {
+      await upsertPrevSyncRecordsByVault(db, vaultRandomID, records);
+    }
+  };
+
   for (const operation of nested) {
     for (const singleLevelOps of operation) {
       if (singleLevelOps === undefined || singleLevelOps === null) {
@@ -1193,6 +1277,11 @@ export const doActualSyncV3 = async (
             }
           }
 
+          completedKeys.add(key);
+          if (completedKeys.size >= CHECKPOINT_BATCH_SIZE) {
+            await flushCheckpoint();
+          }
+
           return result;
         });
 
@@ -1212,6 +1301,7 @@ export const doActualSyncV3 = async (
   }
 
   await queue.onIdle();
+  await flushCheckpoint();
 
   if (potentialErrors.length > 0) {
     throw new AggregateError(potentialErrors);
@@ -1219,49 +1309,18 @@ export const doActualSyncV3 = async (
 
   log.debug(`V3 sync finished, saving prevSync records`);
 
-  // Save current state as prevSync records
+  // Save current state as prevSync records (full reconciliation, also drops
+  // stale keys left over from prior syncs).
   const prevSyncRecords: PrevSyncRecord[] = [];
   for (const key of sortedKeys) {
-    const state = syncPlan.mixedStates[key];
-    if (state.decision === "skipUploading" || state.decision === "uploadLocalToRemote" || state.decision === "downloadRemoteToLocal" || state.decision === "createFolder" || state.decision === "skipFolder") {
-      // Do NOT record one-sided skipped items:
-      // - push modes, remote-only skips: never part of the local vault;
-      //   recording them would phantom-mark them as "locally deleted" in a
-      //   later sync, causing the remote backup to be deleted unexpectedly.
-      // - pull modes, local-only skips: never part of the remote vault;
-      //   recording them would phantom-mark them as "remotely deleted" in a
-      //   later sync, causing locally-created content to be deleted.
-      // In pull-and-delete mode the remote-only record MUST be kept: it
-      // encodes an intentional local deletion whose remote copy is preserved.
-      const isPushMode =
-        syncDirection === "incremental_push_only" ||
-        syncDirection === "incremental_push_and_delete_only";
-      const isPullMode =
-        syncDirection === "incremental_pull_only" ||
-        syncDirection === "incremental_pull_and_delete_only";
-      if (
-        (state.decision === "skipUploading" || state.decision === "skipFolder") &&
-        ((isPushMode && !state.existLocal && state.existRemote) ||
-          (isPullMode && state.existLocal && !state.existRemote))
-      ) {
-        continue;
-      }
-      // Only save files/folders that exist after sync. For downloads the
-      // post-sync local mtime equals the remote mtime; recording the
-      // pre-download local mtime would false-positive the three-way
-      // conflict detection (both-modified) in later syncs.
-      const mtime =
-        state.decision === "downloadRemoteToLocal"
-          ? (state.mtimeRemote ?? state.mtimeLocal ?? Date.now())
-          : (state.mtimeLocal ?? state.mtimeRemote ?? Date.now());
-      const size = state.sizeLocal ?? state.sizeRemote ?? 0;
-      prevSyncRecords.push({
-        key: key,
-        mtime: mtime,
-        size: size,
-        keyType: key.endsWith("/") ? "folder" : "file",
-        vaultRandomID: vaultRandomID,
-      });
+    const record = buildPrevSyncRecordFromPlan(
+      key,
+      syncPlan.mixedStates[key],
+      vaultRandomID,
+      syncDirection
+    );
+    if (record !== undefined) {
+      prevSyncRecords.push(record);
     }
   }
   await savePrevSyncRecordsByVault(db, vaultRandomID, prevSyncRecords);
@@ -1316,6 +1375,32 @@ export const uploadExtraMeta = async (
   return remoteObjMeta.lastModified;
 };
 
+/**
+ * Android/iOS `requestUrl` passes the entire body through a base64 bridge in
+ * native code (~3.7x native heap peak). A single transfer above ~20MB can
+ * trigger OutOfMemoryError in AppPlugin.requestUrlAndroid and force-close
+ * Obsidian without any catchable JS error (GitHub issue #8).
+ */
+const MOBILE_SAFE_SINGLE_FILE_BYTES = 20 * 1000 * 1000;
+
+const assertMobileTransferSizeSafe = (
+  size: number | undefined,
+  key: string
+): void => {
+  if (
+    !Platform.isMobileApp ||
+    size === undefined ||
+    size <= MOBILE_SAFE_SINGLE_FILE_BYTES
+  ) {
+    return;
+  }
+  throw new Error(
+    `Mobile transfer blocked for "${key}" (${(size / 1000000).toFixed(1)} MB): ` +
+      `exceeds the 20 MB safe limit of Obsidian's mobile requestUrl bridge. ` +
+      `Set "Skip files larger than" to 20 MB or less, or exclude this file.`
+  );
+};
+
 const dispatchOperationToActual = async (
   key: string,
   vaultRandomID: string,
@@ -1365,6 +1450,7 @@ const dispatchOperationToActual = async (
       // special treatment for OneDrive: do nothing, skip empty file without encryption
       // if it's empty folder, or it's encrypted file/folder, it continues to be uploaded.
     } else {
+      assertMobileTransferSizeSafe(r.sizeLocalEnc ?? r.sizeLocal, r.key);
       const remoteObjMeta = await client.uploadToRemote(
         r.key,
         vault,
@@ -1388,6 +1474,7 @@ const dispatchOperationToActual = async (
     await clearDeleteRenameHistoryOfKeyAndVault(db, r.key, vaultRandomID);
   } else if (r.decision === "downloadRemoteToLocal") {
     try {
+      assertMobileTransferSizeSafe(r.sizeRemoteEnc ?? r.sizeRemote, r.key);
       await client.downloadFromRemote(
         r.key,
         vault,

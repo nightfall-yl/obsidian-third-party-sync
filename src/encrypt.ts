@@ -65,9 +65,14 @@ export const encryptArrayBuffer = async (
     arrBuf
   ));
 
-  const res = new Uint8Array([...salt, ...iv, ...new Uint8Array(enc)]);
+  // Preallocate instead of spreading the ciphertext into a JS array:
+  // `[...enc]` materialises one array element per byte and can OOM on mobile.
+  const res = new Uint8Array(16 + 12 + enc.byteLength);
+  res.set(salt, 0);
+  res.set(iv, 16);
+  res.set(new Uint8Array(enc), 28);
 
-  return bufferToArrayBuffer(res);
+  return res.buffer;
 };
 
 export const decryptArrayBuffer = async (
@@ -77,7 +82,7 @@ export const decryptArrayBuffer = async (
 ) => {
   const salt = arrBuf.slice(0, 16); // first 16 bytes are salt
   const iv = arrBuf.slice(16, 28); // next 12 bytes are IV
-  const cipherText = arrBuf.slice(28); // final bytes are ciphertext
+  const cipherText = new Uint8Array(arrBuf, 28); // zero-copy view of ciphertext
   const key = await getKeyFromPassword(
     new Uint8Array(salt),
     password,

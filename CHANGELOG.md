@@ -4,6 +4,19 @@
 
 > 说明：本更新日志自 `26.1.2` 起维护。
 
+## [26.3.1] - 2026-12-29
+
+### 修复
+
+- **Android 端大批量拉取 OneDrive 文件时强制关闭（Issue #8）**：Obsidian 移动端 `requestUrl` 通过原生层 base64 桥接请求/响应体，峰值原生堆占用约为文件大小的 3.7 倍；默认并发 5 且无单文件上限时，容易触发 `AppPlugin.requestUrlAndroid` 的 `OutOfMemoryError` 导致应用直接闪退（JS 无法捕获）。现移动端强制并发为 1，并在单个下载/上传超过 20 MB 时提前抛出可提示的错误，避免原生层 OOM。
+- **中断后重试无进度**：`prevSync` 基线此前仅在整轮同步全部完成后一次性写入，移动端中途闪退后每次重试都从第一个文件重来；现每完成 20 个条目即增量写入 `prevSync` 检查点，重试可跳过已落盘文件，结束时仍做全量对账。
+- **加解密内存峰值**：`encryptArrayBuffer` 不再用展开数组拼接 salt/IV/密文（每字节一个 JS 数组元素），`decryptArrayBuffer` 改为零拷贝视图读取密文，降低移动端加密同步的内存占用。
+
+### 调整
+
+- **版本脚本同步 README 徽章**：`scripts/version.sh` 从 `manifest.json` 读取 `minAppVersion`，自动同步三份 README 中硬编码的 Obsidian 版本徽章；顺带补齐遗留的 `package-lock.json` 版本号。
+- **Code Wiki 更新至 26.3.1**：`wiki/` 全部 6 篇文档按当前源码刷新版本、行号、模块与架构说明。
+
 ## [26.3.0] - 2026-11-13
 
 ### 架构

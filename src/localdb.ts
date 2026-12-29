@@ -314,6 +314,22 @@ export const savePrevSyncRecordsByVault = async (
   await Promise.all(ps);
 };
 
+/**
+ * Incrementally persist completed items without clearing existing records.
+ * Used during long syncs so a mobile crash does not discard all progress.
+ */
+export const upsertPrevSyncRecordsByVault = async (
+  db: InternalDBs,
+  vaultRandomID: string,
+  records: PrevSyncRecord[]
+) => {
+  await Promise.all(
+    records.map((record) =>
+      db.prevSyncRecordsTbl.setItem(`${vaultRandomID}\t${record.key}`, record)
+    )
+  );
+};
+
 export const loadPrevSyncRecordsByVault = async (
   db: InternalDBs,
   vaultRandomID: string

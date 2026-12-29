@@ -2,7 +2,7 @@
 
 An Obsidian sync plugin, forked from [Remotely Save](https://github.com/remotely-save/remotely-save) with **security-first improvements**. Rebuilt the encryption layer (AES-256-GCM) and simplified the codebase. **NOT backwards compatible with Remotely Save** — please back up your vault before switching.
 
-[![Version](https://img.shields.io/github/v/release/nightfall-yl/obsidian-third-party-sync)](https://github.com/nightfall-yl/obsidian-third-party-sync) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.0%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/nightfall-yl/obsidian-third-party-sync)](https://github.com/nightfall-yl/obsidian-third-party-sync) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.4%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
 English | [简体中文](README_zh-CN.md) | [繁體中文](README_zh-TW.md)
 

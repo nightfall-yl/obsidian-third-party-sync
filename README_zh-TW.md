@@ -2,7 +2,7 @@
 
 基於 [Remotely Save](https://github.com/remotely-save/remotely-save) 二次開發的 Obsidian 同步外掛，**聚焦安全性升級**。重構了加密實作並精簡了程式碼架構。**與 Remotely Save 不相容**，切換前請務必備份 Vault 資料。
 
-[![Version](https://img.shields.io/github/v/release/nightfall-yl/obsidian-third-party-sync)](https://github.com/nightfall-yl/obsidian-third-party-sync) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.0%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/nightfall-yl/obsidian-third-party-sync)](https://github.com/nightfall-yl/obsidian-third-party-sync) | [![Obsidian](https://img.shields.io/badge/Obsidian-1.11.4%2B-purple)](https://obsidian.md) | [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 
 [English](README.md) | [简体中文](README_zh-CN.md) | 繁體中文
 

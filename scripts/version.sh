@@ -30,4 +30,17 @@ with open('$ROOT/package-lock.json', 'w') as f:
 "
 echo "package-lock.json → $VERSION"
 
-echo "Done. All three files synced to version $VERSION"
+# Sync the hardcoded Obsidian minAppVersion badge in README*.md
+MIN_APP_VERSION=$(python3 -c "
+import json
+with open('$ROOT/manifest.json') as f:
+    print(json.load(f)['minAppVersion'])
+")
+for readme in "$ROOT/README.md" "$ROOT/README_zh-CN.md" "$ROOT/README_zh-TW.md"; do
+  if [ -f "$readme" ]; then
+    sed -i '' "s|img.shields.io/badge/Obsidian-[0-9][0-9.]*%2B|img.shields.io/badge/Obsidian-${MIN_APP_VERSION}%2B|g" "$readme"
+    echo "$(basename "$readme") badge → Obsidian ${MIN_APP_VERSION}+"
+  fi
+done
+
+echo "Done. Version and README badges synced to $VERSION / minAppVersion $MIN_APP_VERSION"
